@@ -34,7 +34,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         title="Stock"
         subtitle={`${branch.name} · ${rows.length} products`}
         actions={
-          user.role !== "cashier" ? (
+          isAdmin ? (
             <Link href={isAdmin ? `/products/new?branch=${branch.id}` : "/products/new"} className="btn btn-primary">
               <Plus size={16} /> Add product
             </Link>
@@ -55,7 +55,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         rows={rows}
         branch={{ id: branch.id, name: branch.name }}
         otherBranches={others}
-        canEdit={user.role !== "cashier"}
+        canEdit={isAdmin}
+        canTransfer={user.role !== "cashier"}
         canDelete={isAdmin}
         initialLow={!!sp.low}
         initialQuery={sp.q ?? ""}

@@ -9,7 +9,7 @@ async function main() {
   const { data, hash } = parseBackup(readFileSync(file, "utf8"));
   const branch = await q1<{ id: number }>("SELECT id FROM branches WHERE active ORDER BY id LIMIT 1");
   if (!branch) throw new Error("No branch found.");
-  const report = await tx((c) => importBackup(c, data, hash, { branchId: branch.id, userId: null }));
+  const report = await tx((c) => importBackup(c, data, hash, { branchId: branch.id, userId: null, syncStock: true }));
   console.log(describeReport(report));
 }
 main()

@@ -36,7 +36,7 @@ const NAV: Item[] = [
   { href: "/invoices", label: "Invoices", icon: FileText },
   { href: "/repairs", label: "Repairs", icon: Wrench },
   { href: "/inventory", label: "Stock", icon: Boxes },
-  { href: "/products", label: "Products", icon: Package, roles: ["admin", "manager"] },
+  { href: "/products", label: "Products", icon: Package, roles: ["admin"] },
   { href: "/customers", label: "Customers", icon: Users },
   { href: "/reports", label: "Reports", icon: BarChart3, roles: ["admin", "manager"] },
   { href: "/branches", label: "Branches", icon: Building2, roles: ["admin"] },

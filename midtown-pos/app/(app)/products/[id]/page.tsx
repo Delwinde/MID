@@ -10,7 +10,7 @@ export const metadata = { title: "Edit product" };
 export const dynamic = "force-dynamic";
 
 export default async function EditProduct({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser("admin", "manager");
+  await requireUser("admin");
   const { id } = await params;
   if (!Number.isInteger(Number(id))) notFound();
   const p = await q1<{ id: number; name: string; brand: string; category: string; sku: string; barcode: string; cost: number; price: number; reorder_level: number; active: boolean; track_stock: boolean }>(

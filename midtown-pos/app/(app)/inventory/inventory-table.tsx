@@ -26,6 +26,7 @@ export function InventoryTable({
   branch,
   otherBranches,
   canEdit,
+  canTransfer,
   canDelete,
   initialLow,
   initialQuery,
@@ -34,6 +35,7 @@ export function InventoryTable({
   branch: { id: number; name: string };
   otherBranches: { id: number; name: string }[];
   canEdit: boolean;
+  canTransfer: boolean;
   canDelete: boolean;
   initialLow: boolean;
   initialQuery: string;
@@ -84,7 +86,7 @@ export function InventoryTable({
                   <th className="num">Here</th>
                   <th className="num">Other branches</th>
                   <th className="num">Alert at</th>
-                  {canEdit ? <th /> : null}
+                  {canEdit || canTransfer ? <th /> : null}
                 </tr>
               </thead>
               <tbody>
@@ -102,12 +104,14 @@ export function InventoryTable({
                     </td>
                     <td className="num text-muted">{r.elsewhere}</td>
                     <td className="num text-muted">{r.reorder_level}</td>
-                    {canEdit ? (
+                    {canEdit || canTransfer ? (
                       <td className="whitespace-nowrap text-right">
-                        <button className="btn btn-quiet btn-sm" onClick={() => setMode({ kind: "adjust", row: r })}>
-                          <PackagePlus size={14} /> Update
-                        </button>{" "}
-                        {otherBranches.length ? (
+                        {canEdit ? (
+                          <button className="btn btn-quiet btn-sm" onClick={() => setMode({ kind: "adjust", row: r })}>
+                            <PackagePlus size={14} /> Update
+                          </button>
+                        ) : null}{" "}
+                        {canTransfer && otherBranches.length ? (
                           <button className="btn btn-quiet btn-sm" onClick={() => setMode({ kind: "transfer", row: r })} disabled={r.qty === 0}>
                             <ArrowLeftRight size={14} /> Transfer
                           </button>

@@ -140,7 +140,7 @@ export async function collectRepair(repairId: number, method: string): Promise<{
 }
 
 export async function deleteRepair(fd: FormData) {
-  const user = await requireUser("admin", "manager");
+  const user = await requireUser("admin");
   const id = int(fd, "id");
   const r = await q1<{ branch_id: number; status: string; job_no: string | null; customer_name: string; device: string }>(
     "SELECT branch_id, status, job_no, customer_name, device FROM repairs WHERE id=$1",

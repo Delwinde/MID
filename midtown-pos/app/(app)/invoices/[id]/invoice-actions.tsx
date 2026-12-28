@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Banknote, Loader2, MessageCircle, Printer, RotateCcw, Trash2 } from "lucide-react";
+import { Ban, Banknote, Loader2, Printer, RotateCcw, Trash2 } from "lucide-react";
+import { ShareImageButton } from "@/components/share-image-button";
 import { convertInvoice, deleteInvoice, setInvoiceStatus } from "@/lib/actions/invoices";
 import { PAYMENT_METHODS } from "@/lib/constants";
-import { waLink } from "@/lib/format";
 
 export function InvoiceActions({ id, status, text, phone, canConvert, canDelete }: { id: number; status: string; text: string; phone: string; canConvert: boolean; canDelete: boolean }) {
   const router = useRouter();
@@ -29,9 +29,7 @@ export function InvoiceActions({ id, status, text, phone, canConvert, canDelete 
         <button className="btn btn-primary" onClick={() => window.print()}>
           <Printer size={16} /> Print / save PDF
         </button>
-        <a className="btn btn-quiet" href={waLink(phone, text)} target="_blank" rel="noreferrer">
-          <MessageCircle size={16} /> WhatsApp
-        </a>
+        <ShareImageButton filename={`invoice-${id}`} title="Invoice" text={text} phone={phone} label="WhatsApp" />
         {status === "pending" && canConvert ? (
           <button className="btn btn-quiet" onClick={() => setPaying((v) => !v)}>
             <Banknote size={16} /> Customer paid

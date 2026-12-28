@@ -51,7 +51,7 @@ export default async function RepairPage({ params }: { params: Promise<{ id: str
                 View receipt
               </Link>
             ) : null}
-            {user.role !== "cashier" && (!collected || user.role === "admin") ? (
+            {user.role === "admin" ? (
               <form action={deleteRepair}>
                 <input type="hidden" name="id" value={r.id} />
                 <button className="btn btn-danger">Delete job</button>

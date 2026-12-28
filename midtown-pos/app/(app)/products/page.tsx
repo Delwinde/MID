@@ -10,7 +10,7 @@ export const metadata = { title: "Products" };
 export const dynamic = "force-dynamic";
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; cat?: string; archived?: string }> }) {
-  await requireUser("admin", "manager");
+  await requireUser("admin");
   const sp = await searchParams;
   const s = await getSettings();
   const money = moneyFormatter(s.currency);

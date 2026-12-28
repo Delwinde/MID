@@ -26,6 +26,7 @@ type OldSale = {
   void?: boolean;
 };
 type OldRepair = {
+  id?: string;
   no?: string;
   date?: string;
   status?: string;
@@ -47,6 +48,10 @@ export type OldBackup = {
 };
 
 export type ImportReport = {
+  updatedProducts: number;
+  stockChanged: number;
+  skippedSales: number;
+  skippedRepairs: number;
   products: number;
   services: number;
   skippedProducts: number;
@@ -92,25 +97,28 @@ export async function importBackup(
   c: PoolClient,
   data: OldBackup,
   hash: string,
-  opts: { branchId: number; userId: number | null },
+  opts: { branchId: number; userId: number | null; syncStock: boolean },
 ): Promise<ImportReport> {
   const { branchId, userId } = opts;
-  const report: ImportReport = { products: 0, services: 0, skippedProducts: 0, stockUnits: 0, customers: 0, sales: 0, repairs: 0, warnings: [] };
+  const report: ImportReport = { updatedProducts: 0, stockChanged: 0, skippedSales: 0, skippedRepairs: 0, products: 0, services: 0, skippedProducts: 0, stockUnits: 0, customers: 0, sales: 0, repairs: 0, warnings: [] };
 
   const done = await c.query("SELECT 1 FROM settings WHERE key = $1", [`import:${hash}`]);
   if (done.rowCount) throw new Error("This backup was already imported. Importing it again would duplicate your sales.");
 
-  // ── shop settings ──
+  // ── shop settings (first import only, so later syncs never undo changes made here) ──
+  const first = !(await c.query("SELECT 1 FROM settings WHERE key LIKE 'import:%' LIMIT 1")).rowCount;
   const st = data.settings ?? {};
   const put = (k: string, v: string) =>
     c.query("INSERT INTO settings(key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [k, v]);
-  if (text(st.name)) await put("shop_name", text(st.name, 120));
-  if (text(st.footer, 300)) await put("receipt_footer", text(st.footer, 300));
-  await put("tax_rate", String(Math.min(100, Math.max(0, n(st.taxRate)))));
-  const cur = text(st.currency, 10).toUpperCase();
-  if (cur.includes("GH") || cur.includes("₵") || cur === "GHS") {
-    await put("currency", "GHS");
-    await put("timezone", "Africa/Accra");
+  if (first) {
+    if (text(st.name)) await put("shop_name", text(st.name, 120));
+    if (text(st.footer, 300)) await put("receipt_footer", text(st.footer, 300));
+    await put("tax_rate", String(Math.min(100, Math.max(0, n(st.taxRate)))));
+    const cur = text(st.currency, 10).toUpperCase();
+    if (cur.includes("GH") || cur.includes("₵") || cur === "GHS") {
+      await put("currency", "GHS");
+      await put("timezone", "Africa/Accra");
+    }
   }
   await c.query(
     `UPDATE branches SET address = CASE WHEN address = '' THEN $2 ELSE address END,
@@ -120,8 +128,8 @@ export async function importBackup(
   const reorder = Math.max(0, Math.trunc(n(st.lowStock)) || 3);
 
   // ── products ──
-  const existing = await c.query("SELECT id, lower(name) AS k FROM products");
-  const byName = new Map<string, number>(existing.rows.map((x: any) => [x.k as string, x.id as number]));
+  const existing = await c.query("SELECT id, lower(name) AS k, brand, category, sku, cost, price, track_stock FROM products");
+  const byName = new Map<string, any>(existing.rows.map((x: any) => [x.k as string, x]));
   const skuTaken = new Set<string>((await c.query("SELECT lower(sku) AS s FROM products WHERE sku <> ''")).rows.map((x: any) => x.s));
   const idMap = new Map<string, { id: number; category: string; track: boolean }>();
   const catOf = new Map<number, string>();
@@ -139,8 +147,29 @@ export async function importBackup(
     const cost = r2(Math.max(0, n(p.cost)));
     const have = byName.get(key);
     if (have) {
-      report.skippedProducts++;
-      if (p.id) idMap.set(p.id, { id: have, category, track });
+      // Already in the shop: bring its details (and, if asked, its stock) in line with the file.
+      if (p.id) idMap.set(p.id, { id: have.id, category, track });
+      const brand0 = text(p.brand, 80) === "Other" ? "" : text(p.brand, 80);
+      let sku0 = text(p.sku, 80);
+      if (!sku0 || skuTaken.has(sku0.toLowerCase())) sku0 = have.sku;
+      const changed =
+        Number(have.price) !== price || Number(have.cost) !== cost || have.brand !== brand0 || have.category !== category || have.sku !== sku0 || have.track_stock !== track;
+      if (changed) {
+        await c.query("UPDATE products SET brand=$2, category=$3, sku=$4, cost=$5, price=$6, track_stock=$7 WHERE id=$1", [have.id, brand0, category, sku0, cost, price, track]);
+        if (sku0) skuTaken.add(sku0.toLowerCase());
+        report.updatedProducts++;
+      } else report.skippedProducts++;
+      if (track && opts.syncStock) {
+        const want = Math.max(0, Math.trunc(n(p.stock)));
+        const cur = await c.query("SELECT qty FROM stock WHERE product_id=$1 AND branch_id=$2 FOR UPDATE", [have.id, branchId]);
+        const had = cur.rows[0] ? Number(cur.rows[0].qty) : 0;
+        if (!cur.rowCount) await c.query("INSERT INTO stock(product_id, branch_id, qty) VALUES ($1,$2,$3)", [have.id, branchId, want]);
+        else if (had !== want) await c.query("UPDATE stock SET qty=$3 WHERE product_id=$1 AND branch_id=$2", [have.id, branchId, want]);
+        if (had !== want) {
+          report.stockChanged++;
+          await c.query("INSERT INTO stock_moves(product_id, branch_id, delta, reason, user_id, note) VALUES ($1,$2,$3,'adjust',$4,'Synced from old app backup')", [have.id, branchId, want - had, userId]);
+        }
+      }
       continue;
     }
     let sku = text(p.sku, 80);
@@ -158,7 +187,7 @@ export async function importBackup(
       [name, brand, category, sku, cost, price, reorder, track],
     );
     const pid = ins.rows[0].id as number;
-    byName.set(key, pid);
+    byName.set(key, { id: pid, sku, brand, category, price, cost, track_stock: track });
     catOf.set(pid, category);
     if (p.id) idMap.set(p.id, { id: pid, category, track });
     if (track) {
@@ -207,22 +236,32 @@ export async function importBackup(
   for (const s of sales) {
     const items = (s.items ?? []).filter((i) => n(i.qty) > 0);
     if (!items.length) continue;
+    const oldRef = text(s.id, 60) || null;
+    const dup = await c.query("SELECT id FROM sales WHERE (old_ref = $1 AND $1 IS NOT NULL) OR note = $2 LIMIT 1", [oldRef, `Imported · old receipt ${text(s.no, 30)}`]);
+    if (dup.rowCount) {
+      if (oldRef) await c.query("UPDATE sales SET old_ref = coalesce(old_ref, $2) WHERE id = $1", [dup.rows[0].id, oldRef]);
+      report.skippedSales++;
+      continue;
+    }
     const cust = await customerFor(s.customer, s.phone);
     const when_ = when(s.date);
+    const wantNo = text(s.no, 30);
+    const noTaken = wantNo ? (await c.query("SELECT 1 FROM sales WHERE receipt_no = $1", [wantNo])).rowCount : 1;
     const total = r2(n(s.total));
     const paid = r2(n(s.paid));
     const method = payment(s.method);
     if (method === "Cash" && paid + 1e-9 < total && !s.void) shortCash.push(`${s.no ?? s.id} (total ${total}, recorded ${paid})`);
     const sale = await c.query(
       `INSERT INTO sales(branch_id, user_id, customer_id, customer_name, payment_method, subtotal, discount, tax, total, tendered, note,
-                         status, voided_at, voided_by, created_at, receipt_no)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, coalesce($16, ${NEXT_RECEIPT})) RETURNING id`,
+                         status, voided_at, voided_by, created_at, receipt_no, old_ref)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, coalesce($16, ${NEXT_RECEIPT}), $17) RETURNING id`,
       [
         branchId, userId, cust.id, cust.name, method,
         r2(n(s.subtotal)), r2(n(s.discount)), r2(n(s.tax)), total, paid,
         `Imported · old receipt ${text(s.no, 30)}`,
         s.void ? "voided" : "completed", s.void ? when_ : null, s.void ? userId : null, when_,
-        text(s.no, 30) || null,
+        noTaken ? null : wantNo,
+        oldRef,
       ],
     );
     for (const i of items) {
@@ -242,7 +281,16 @@ export async function importBackup(
 
   // ── repairs ──
   for (const r of data.repairs ?? []) {
+    const rRef = text(r.id, 60) || null;
+    const rdup = await c.query("SELECT id FROM repairs WHERE (old_ref = $1 AND $1 IS NOT NULL) OR ($2 <> '' AND notes LIKE '%Old ref ' || $2) LIMIT 1", [rRef, text(r.no, 20)]);
+    if (rdup.rowCount) {
+      if (rRef) await c.query("UPDATE repairs SET old_ref = coalesce(old_ref, $2) WHERE id = $1", [rdup.rows[0].id, rRef]);
+      report.skippedRepairs++;
+      continue;
+    }
     const cust = await customerFor(r.customer, r.phone);
+    const wantJob = text(r.no, 20);
+    const jobTaken = wantJob ? (await c.query("SELECT 1 FROM repairs WHERE job_no = $1", [wantJob])).rowCount : 1;
     const pays = (r.payments ?? []).filter((p) => n(p.amount) > 0);
     const paidTotal = r2(pays.reduce((a, p) => a + n(p.amount), 0));
     const charge = r2(n(r.charge) || paidTotal);
@@ -270,11 +318,11 @@ export async function importBackup(
       saleId = sale.rows[0].id as number;
     }
     const rep = await c.query(
-      `INSERT INTO repairs(branch_id, customer_id, customer_name, phone, device, serial, issue, status, estimate, deposit, final_cost, notes, sale_id, created_by, created_at, updated_at, job_no)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, coalesce($17, ${NEXT_JOB})) RETURNING id`,
+      `INSERT INTO repairs(branch_id, customer_id, customer_name, phone, device, serial, issue, status, estimate, deposit, final_cost, notes, sale_id, created_by, created_at, updated_at, job_no, old_ref)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, coalesce($17, ${NEXT_JOB}), $18) RETURNING id`,
       [
         branchId, cust.id, cust.name, text(r.phone, 40), device, modelInSerial ? "" : serial, text(r.issue, 300), status,
-        charge, paidTotal, charge, notes, saleId, userId, created, lastPay, text(r.no, 20) || null,
+        charge, paidTotal, charge, notes, saleId, userId, created, lastPay, jobTaken ? null : wantJob, rRef,
       ],
     );
     const rid = rep.rows[0].id as number;
@@ -297,9 +345,11 @@ export async function importBackup(
 
 export function describeReport(r: ImportReport): string {
   const lines = [
-    `Imported ${r.products} stocked products (${r.stockUnits} units) and ${r.services} services, ${r.sales} sales, ${r.repairs} repair${r.repairs === 1 ? "" : "s"} and ${r.customers} ${r.customers === 1 ? "customer" : "customers"}.`,
+    `Added ${r.products} new stocked products (${r.stockUnits} units) and ${r.services} new services, ${r.sales} sales, ${r.repairs} repair${r.repairs === 1 ? "" : "s"} and ${r.customers} ${r.customers === 1 ? "customer" : "customers"}.`,
   ];
-  if (r.skippedProducts) lines.push(`${r.skippedProducts} products already existed and were left as they are.`);
+  if (r.updatedProducts || r.skippedProducts) lines.push(`${r.updatedProducts} existing products were updated to match the file and ${r.skippedProducts} were already up to date.`);
+  if (r.stockChanged) lines.push(`Stock counts changed on ${r.stockChanged} products.`);
+  if (r.skippedSales || r.skippedRepairs) lines.push(`Skipped ${r.skippedSales} sales and ${r.skippedRepairs} repairs that were already here.`);
   for (const w of r.warnings) lines.push(`• ${w}`);
   return lines.join("\n");
 }

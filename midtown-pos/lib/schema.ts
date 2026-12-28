@@ -152,6 +152,10 @@ CREATE INDEX IF NOT EXISTS login_attempts_ip_idx ON login_attempts (ip, created_
 ALTER TABLE products ADD COLUMN IF NOT EXISTS track_stock boolean NOT NULL DEFAULT true;
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_no text;
 ALTER TABLE repairs ADD COLUMN IF NOT EXISTS job_no text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS old_ref text;
+ALTER TABLE repairs ADD COLUMN IF NOT EXISTS old_ref text;
+CREATE UNIQUE INDEX IF NOT EXISTS sales_old_ref_key ON sales (old_ref) WHERE old_ref IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS repairs_old_ref_key ON repairs (old_ref) WHERE old_ref IS NOT NULL;
 CREATE SEQUENCE IF NOT EXISTS sale_no_seq;
 CREATE SEQUENCE IF NOT EXISTS job_no_seq;
 CREATE SEQUENCE IF NOT EXISTS invoice_no_seq;

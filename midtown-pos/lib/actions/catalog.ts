@@ -9,7 +9,7 @@ import { fail, guard, int, num, round2, str, type ActionState } from "../validat
 
 export async function saveProduct(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const result = await guard(async () => {
-    const user = await requireUser("admin", "manager");
+    const user = await requireUser("admin");
     const id = int(fd, "id");
     const name = str(fd, "name", 200);
     const price = round2(num(fd, "price"));
@@ -67,7 +67,7 @@ export async function saveProduct(_prev: ActionState, fd: FormData): Promise<Act
 }
 
 export async function archiveProduct(fd: FormData) {
-  await requireUser("admin", "manager");
+  await requireUser("admin");
   const id = int(fd, "id");
   const active = str(fd, "active", 5) === "true";
   if (id) await q("UPDATE products SET active = $2 WHERE id = $1", [id, active]);

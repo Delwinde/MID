@@ -2,29 +2,15 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Check, Loader2, MessageCircle, Printer, Share2, Trash2 } from "lucide-react";
+import { Ban, Loader2, Printer, Trash2 } from "lucide-react";
+import { ShareImageButton } from "@/components/share-image-button";
 import { deleteSale, voidSale } from "@/lib/actions/sales";
-import { waLink } from "@/lib/format";
 
 export function ReceiptActions({ saleId, label, text, canVoid, canDelete, status }: { saleId: number; label: string; text: string; canVoid: boolean; canDelete: boolean; status: string }) {
   const router = useRouter();
-  const [shared, setShared] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  async function share() {
-    try {
-      if (navigator.share) await navigator.share({ title: `Receipt ${label}`, text });
-      else {
-        await navigator.clipboard.writeText(text);
-        setShared(true);
-        setTimeout(() => setShared(false), 2000);
-      }
-    } catch {
-      /* the share sheet was dismissed */
-    }
-  }
 
   async function doVoid() {
     setBusy(true);
@@ -54,12 +40,7 @@ export function ReceiptActions({ saleId, label, text, canVoid, canDelete, status
         <button className="btn btn-primary" onClick={() => window.print()}>
           <Printer size={16} /> Print
         </button>
-        <button className="btn btn-quiet" onClick={share}>
-          {shared ? <Check size={16} /> : <Share2 size={16} />} {shared ? "Copied" : "Share"}
-        </button>
-        <a className="btn btn-quiet" href={waLink("", text)} target="_blank" rel="noreferrer">
-          <MessageCircle size={16} /> WhatsApp
-        </a>
+        <ShareImageButton filename={`receipt-${label}`} title={`Receipt ${label}`} text={text} />
         {canDelete ? (
           <button className="btn btn-quiet" onClick={doDelete} disabled={busy}>
             <Trash2 size={16} /> Delete

@@ -7,7 +7,7 @@ import { fail, guard, int, str, type ActionState } from "../validate";
 
 export async function adjustStock(_prev: ActionState, fd: FormData): Promise<ActionState> {
   return (await guard(async () => {
-    const user = await requireUser("admin", "manager");
+    const user = await requireUser("admin");
     const productId = int(fd, "product_id");
     const branchId = int(fd, "branch_id");
     const mode = str(fd, "mode", 5); // add | set

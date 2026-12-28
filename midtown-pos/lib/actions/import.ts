@@ -24,7 +24,7 @@ export async function importBackupAction(_prev: ActionState, fd: FormData): Prom
     }
     let message: string;
     try {
-      const report = await tx((c) => importBackup(c, parsed.data, parsed.hash, { branchId: branch.id, userId: user.id }));
+      const report = await tx((c) => importBackup(c, parsed.data, parsed.hash, { branchId: branch.id, userId: user.id, syncStock: fd.get("sync_stock") === "on" }));
       message = describeReport(report);
     } catch (e: any) {
       if (e?.code) throw e;

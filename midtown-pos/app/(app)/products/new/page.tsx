@@ -7,7 +7,7 @@ export const metadata = { title: "Add product" };
 export const dynamic = "force-dynamic";
 
 export default async function NewProduct({ searchParams }: { searchParams: Promise<{ branch?: string }> }) {
-  const user = await requireUser("admin", "manager");
+  const user = await requireUser("admin");
   const sp = await searchParams;
   const s = await getSettings();
   let b = await workBranch();
