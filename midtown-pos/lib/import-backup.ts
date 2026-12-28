@@ -136,6 +136,13 @@ export async function importBackup(
   const belowCost: string[] = [];
   let zeroCost = 0;
   const renamedSku: string[] = [];
+  // Many small queries are slow on a hosted database, so new rows are collected and written in one go.
+  const stockNow = new Map<number, number>(
+    (await c.query("SELECT product_id, qty FROM stock WHERE branch_id = $1", [branchId])).rows.map((x: any) => [x.product_id as number, Number(x.qty)]),
+  );
+  type Fresh = { key: string; oldId?: string; name: string; brand: string; category: string; sku: string; cost: number; price: number; track: boolean; qty: number };
+  const fresh: Fresh[] = [];
+  const freshKeys = new Set<string>();
 
   for (const p of data.products ?? []) {
     const name = text(p.name);
@@ -161,15 +168,19 @@ export async function importBackup(
       } else report.skippedProducts++;
       if (track && opts.syncStock) {
         const want = Math.max(0, Math.trunc(n(p.stock)));
-        const cur = await c.query("SELECT qty FROM stock WHERE product_id=$1 AND branch_id=$2 FOR UPDATE", [have.id, branchId]);
-        const had = cur.rows[0] ? Number(cur.rows[0].qty) : 0;
-        if (!cur.rowCount) await c.query("INSERT INTO stock(product_id, branch_id, qty) VALUES ($1,$2,$3)", [have.id, branchId, want]);
+        const known = stockNow.has(have.id);
+        const had = stockNow.get(have.id) ?? 0;
+        if (!known) await c.query("INSERT INTO stock(product_id, branch_id, qty) VALUES ($1,$2,$3)", [have.id, branchId, want]);
         else if (had !== want) await c.query("UPDATE stock SET qty=$3 WHERE product_id=$1 AND branch_id=$2", [have.id, branchId, want]);
         if (had !== want) {
           report.stockChanged++;
           await c.query("INSERT INTO stock_moves(product_id, branch_id, delta, reason, user_id, note) VALUES ($1,$2,$3,'adjust',$4,'Synced from old app backup')", [have.id, branchId, want - had, userId]);
         }
       }
+      continue;
+    }
+    if (freshKeys.has(key)) {
+      report.skippedProducts++; // the same name twice in the file
       continue;
     }
     let sku = text(p.sku, 80);
@@ -180,30 +191,43 @@ export async function importBackup(
       sku = `${sku}-${i}`;
     }
     if (sku) skuTaken.add(sku.toLowerCase());
+    freshKeys.add(key);
     const brand = text(p.brand, 80) === "Other" ? "" : text(p.brand, 80);
-    const ins = await c.query(
-      `INSERT INTO products(name, brand, category, sku, cost, price, reorder_level, track_stock)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [name, brand, category, sku, cost, price, reorder, track],
-    );
-    const pid = ins.rows[0].id as number;
-    byName.set(key, { id: pid, sku, brand, category, price, cost, track_stock: track });
-    catOf.set(pid, category);
-    if (p.id) idMap.set(p.id, { id: pid, category, track });
+    fresh.push({ key, oldId: p.id, name, brand, category, sku, cost, price, track, qty: Math.max(0, Math.trunc(n(p.stock))) });
     if (track) {
       report.products++;
-      const qty = Math.max(0, Math.trunc(n(p.stock)));
-      await c.query("INSERT INTO stock(product_id, branch_id, qty) VALUES ($1,$2,$3)", [pid, branchId, qty]);
-      if (qty > 0) {
-        report.stockUnits += qty;
-        await c.query(
-          "INSERT INTO stock_moves(product_id, branch_id, delta, reason, user_id, note) VALUES ($1,$2,$3,'receive',$4,'Imported from old app')",
-          [pid, branchId, qty, userId],
-        );
-      }
+      report.stockUnits += Math.max(0, Math.trunc(n(p.stock)));
       if (cost === 0) zeroCost++;
       else if (price < cost) belowCost.push(`${name} (cost ${cost}, price ${price})`);
     } else report.services++;
+  }
+
+  if (fresh.length) {
+    const ins = await c.query(
+      `INSERT INTO products(name, brand, category, sku, cost, price, reorder_level, track_stock)
+       SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::numeric[], $6::numeric[], $7::int[], $8::boolean[])
+       RETURNING id, lower(name) AS k`,
+      [fresh.map((f) => f.name), fresh.map((f) => f.brand), fresh.map((f) => f.category), fresh.map((f) => f.sku), fresh.map((f) => f.cost), fresh.map((f) => f.price), fresh.map(() => reorder), fresh.map((f) => f.track)],
+    );
+    const idByKey = new Map<string, number>(ins.rows.map((x: any) => [x.k as string, x.id as number]));
+    const tracked: { id: number; qty: number }[] = [];
+    for (const f of fresh) {
+      const pid = idByKey.get(f.key);
+      if (!pid) throw new Error(`Couldn't save "${f.name}".`);
+      byName.set(f.key, { id: pid, sku: f.sku, brand: f.brand, category: f.category, price: f.price, cost: f.cost, track_stock: f.track });
+      catOf.set(pid, f.category);
+      if (f.oldId) idMap.set(f.oldId, { id: pid, category: f.category, track: f.track });
+      if (f.track) tracked.push({ id: pid, qty: f.qty });
+    }
+    if (tracked.length) {
+      await c.query("INSERT INTO stock(product_id, branch_id, qty) SELECT unnest($1::int[]), $2, unnest($3::int[])", [tracked.map((t) => t.id), branchId, tracked.map((t) => t.qty)]);
+      const withQty = tracked.filter((t) => t.qty > 0);
+      if (withQty.length)
+        await c.query(
+          "INSERT INTO stock_moves(product_id, branch_id, delta, reason, user_id, note) SELECT unnest($1::int[]), $2, unnest($3::int[]), 'receive', $4, 'Imported from old app'",
+          [withQty.map((t) => t.id), branchId, withQty.map((t) => t.qty), userId],
+        );
+    }
   }
   if (renamedSku.length) report.warnings.push(`${renamedSku.length} repeated SKU${renamedSku.length === 1 ? "" : "s"} got a "-2" suffix: ${renamedSku.join(", ")}.`);
   if (zeroCost) report.warnings.push(`${zeroCost} stocked products have a cost of 0, so reports will show their whole price as profit until you enter the cost.`);

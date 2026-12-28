@@ -8,6 +8,7 @@ import { listBranches } from "@/lib/auth";
 
 export const metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
+export const maxDuration = 60; // the import runs as an action on this page
 
 const CURRENCIES = ["USD", "EUR", "GBP", "KES", "UGX", "TZS", "NGN", "GHS", "ZAR", "INR", "LKR", "PKR", "BDT", "AED", "SAR", "CAD", "AUD", "PHP", "IDR", "MYR"];
 

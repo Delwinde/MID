@@ -27,8 +27,8 @@ export async function importBackupAction(_prev: ActionState, fd: FormData): Prom
       const report = await tx((c) => importBackup(c, parsed.data, parsed.hash, { branchId: branch.id, userId: user.id, syncStock: fd.get("sync_stock") === "on" }));
       message = describeReport(report);
     } catch (e: any) {
-      if (e?.code) throw e;
-      fail(e.message);
+      console.error("[import]", e);
+      fail(`The import stopped and nothing was saved: ${e?.message ?? "unknown error"}`);
     }
     revalidatePath("/", "layout");
     return { ok: true, message } as const;
